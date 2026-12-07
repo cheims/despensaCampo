@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Despensa">
+<meta name="theme-color" content="#f6f4ef">
+<title>Despensa del campo</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root {
+    --bg: #f6f4ef; --card: #fff; --ink: #1f2420; --muted: #6b716c; --line: #e4e1d9;
+    --have: #2f7d4f; --buy: #c0562b; --accent: var(--have);
+  }
+  body.tab-buy { --accent: var(--buy); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 17px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  body { padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); min-height: 100vh; }
+  header { position: sticky; top: 0; z-index: 5; background: var(--bg);
+    padding: 10px 12px 8px; border-bottom: 1px solid var(--line); }
+  .top { display: flex; align-items: center; gap: 8px; }
+  .tabs { flex: 1; display: grid; grid-template-columns: 1fr 1fr; background: #e9e6de; border-radius: 12px; padding: 3px; }
+  .tabs button { border: 0; background: transparent; padding: 10px 4px; border-radius: 10px;
+    font: inherit; font-weight: 600; color: var(--muted); }
+  .tabs button.on { background: var(--card); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .tabs button.on[data-tab=have] { color: var(--have); }
+  .tabs button.on[data-tab=buy] { color: var(--buy); }
+  .icon-btn { border: 0; background: transparent; font-size: 22px; padding: 6px 8px; color: var(--muted); }
+  .sync { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; margin-top: 6px; min-height: 16px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #aaa; }
+  .dot.ok { background: var(--have); } .dot.busy { background: #d9a400; } .dot.err { background: #c62828; }
+  form.add { display: flex; gap: 8px; margin-top: 8px; }
+  form.add input { flex: 1; min-width: 0; font: inherit; padding: 12px 14px; border-radius: 12px;
+    border: 1.5px solid var(--line); background: var(--card); outline: none; }
+  form.add input:focus { border-color: var(--accent); }
+  form.add button { border: 0; border-radius: 12px; padding: 0 18px; font: inherit; font-size: 24px;
+    font-weight: 600; color: #fff; background: var(--accent); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; }
+  .chips:empty { display: none; }
+  .chips .label { width: 100%; font-size: 12px; color: var(--muted); }
+  .chip { border: 1px dashed var(--accent); color: var(--accent); background: transparent;
+    border-radius: 999px; padding: 7px 12px; font: inherit; font-size: 15px; }
+  .chip.new { border-style: solid; background: var(--accent); color: #fff; }
+  ul.list { list-style: none; margin: 8px 0 120px; padding: 0 12px; }
+  ul.list li { display: flex; align-items: center; background: var(--card); border-radius: 12px;
+    margin-bottom: 6px; box-shadow: 0 1px 0 var(--line); overflow: hidden; }
+  ul.list li .name { flex: 1; padding: 14px 14px; border: 0; background: transparent; text-align: left;
+    font: inherit; color: inherit; display: flex; align-items: center; gap: 10px; }
+  ul.list li .name::before { content: ""; width: 20px; height: 20px; border-radius: 50%;
+    border: 2px solid var(--accent); flex: none; }
+  ul.list li .x { border: 0; background: transparent; color: #b6b9b4; font-size: 20px; padding: 14px 16px; }
+  .hint { font-size: 13px; color: var(--muted); padding: 4px 14px 0; }
+  .empty { text-align: center; color: var(--muted); padding: 40px 20px; }
+  #toast { position: fixed; left: 12px; right: 12px; bottom: calc(16px + env(safe-area-inset-bottom));
+    background: #222; color: #fff; border-radius: 12px; padding: 12px 14px; display: none;
+    align-items: center; justify-content: space-between; gap: 10px; z-index: 20; }
+  #toast.show { display: flex; }
+  #toast button { border: 0; background: transparent; color: #ffd27a; font: inherit; font-weight: 700; }
+  dialog { border: 0; border-radius: 16px; padding: 18px; width: min(92vw, 440px); }
+  dialog::backdrop { background: rgba(0,0,0,.35); }
+  dialog h2 { margin: 0 0 6px; font-size: 20px; }
+  dialog label { display: block; font-size: 13px; color: var(--muted); margin-top: 10px; }
+  dialog input { width: 100%; font: inherit; padding: 10px 12px; border: 1.5px solid var(--line); border-radius: 10px; }
+  dialog .row { display: flex; gap: 8px; margin-top: 16px; }
+  dialog .row button { flex: 1; padding: 12px; border-radius: 10px; border: 0; font: inherit; font-weight: 600; }
+  .primary { background: var(--have); color: #fff; } .secondary { background: #ebe8e1; color: var(--ink); }
+  .small { font-size: 13px; color: var(--muted); }
+  #cfgMsg { min-height: 1.2em; margin-top: 8px; font-size: 14px; }
+</style>
+</head>
+<body class="tab-have">
+<header>
+  <div class="top">
+    <div class="tabs" role="tablist">
+      <button data-tab="have" class="on">Tengo <span id="nHave"></span></button>
+      <button data-tab="buy">Comprar <span id="nBuy"></span></button>
+    </div>
+    <button class="icon-btn" id="openCfg" aria-label="Ajustes">⚙︎</button>
+  </div>
+  <form class="add" id="addForm" autocomplete="off">
+    <input id="q" enterkeyhint="done" autocapitalize="sentences" placeholder="Añadir a Tengo…">
+    <button aria-label="Añadir">+</button>
+  </form>
+  <div class="sync"><span class="dot" id="dot"></span><span id="syncTxt"></span></div>
+</header>
+
+<div class="chips" id="chips"></div>
+<div class="hint" id="hint"></div>
+<ul class="list" id="list"></ul>
+
+<div id="toast"><span id="toastTxt"></span><button id="undo">Deshacer</button></div>
+
+<dialog id="cfg">
+  <form method="dialog" id="cfgForm">
+    <h2>Sincronización</h2>
+    <p class="small">Los datos se guardan en un fichero JSON de un repositorio de GitHub. Configúralo una vez en cada móvil (dentro de la app ya instalada en la pantalla de inicio).</p>
+    <label>Repositorio (usuario/repo)<input id="cRepo" placeholder="cheims/despensa-datos" autocapitalize="off" autocorrect="off"></label>
+    <label>Fichero<input id="cPath" placeholder="data.json" autocapitalize="off"></label>
+    <label>Rama<input id="cBranch" placeholder="main" autocapitalize="off"></label>
+    <label>Token de GitHub (fine-grained, Contents: read &amp; write)<input id="cToken" type="password" autocapitalize="off" autocorrect="off"></label>
+    <div id="cfgMsg"></div>
+    <div class="row">
+      <button type="button" class="secondary" id="cfgClose">Cerrar</button>
+      <button type="button" class="primary" id="cfgSave">Guardar y probar</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
