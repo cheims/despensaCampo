@@ -1,7 +1,9 @@
 'use strict';
 /*
  * Despensa del campo — PWA sin backend.
- * Estado: { items: { [clave]: { name, s: 'have'|'buy'|'off', t: ms } } }
+ * Estado: { items: { [clave]: { name, s: 'have'|'buy'|'off', t: ms } },
+ *          traer: { [clave]: { name, on: bool, t: ms } } }  ← lista "Traer", independiente de las otras dos.
+ * En "traer" tampoco se borra nada: on=false = quitado (sirve para fusionar y como sugerencia).
  * Sincronización: un JSON en un repo de GitHub vía Contents API.
  * Fusión: por producto, gana el cambio más reciente (t). Nunca se borra nada: "off" = en ninguna lista,
  * así que sigue sirviendo como sugerencia. Los conflictos de sha (409/422) se resuelven releyendo y fusionando.
@@ -14,13 +16,14 @@ const store = {
   set(k, v) { try { localStorage.setItem(k, v); } catch {} },
 };
 
-let data = load(LS_DATA, { items: {} });
+let data = norm(load(LS_DATA, { items: {} }));
 let cfg = load(LS_CFG, { repo: '', path: 'data.json', branch: 'main', token: '' });
 let dirty = store.get(LS_DIRTY) === '1';
 let tab = 'have';
 let lastUndo = null, toastTimer = null, syncTimer = null;
 let syncing = false, again = false;
 
+function norm(d) { if (!d.items) d.items = {}; if (!d.traer) d.traer = {}; return d; }
 function load(k, def) { try { return JSON.parse(store.get(k)) || def; } catch { return def; } }
 function saveLocal() { store.set(LS_DATA, JSON.stringify(data)); }
 function setDirty(v) { dirty = v; store.set(LS_DIRTY, v ? '1' : '0'); }
@@ -28,14 +31,22 @@ function setDirty(v) { dirty = v; store.set(LS_DIRTY, v ? '1' : '0'); }
 const keyOf = (name) => name.trim().toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ');
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const other = (s) => (s === 'have' ? 'buy' : 'have');
-const LABEL = { have: 'Tengo', buy: 'Comprar', off: 'ninguna lista' };
+const LABEL = { have: 'Tengo', buy: 'Comprar', traer: 'Traer', off: 'ninguna lista' };
 
 // ---------- mutaciones ----------
 function setStatus(key, s, name) {
   const prev = data.items[key] ? { ...data.items[key] } : null;
   const t = Math.max(Date.now(), (prev?.t || 0) + 1);
   data.items[key] = { name: name || prev?.name || key, s, t };
-  lastUndo = { key, prev };
+  lastUndo = { list: 'items', key, prev };
+  saveLocal(); setDirty(true); render(); scheduleSync();
+}
+
+function setTraer(key, on, name) {
+  const prev = data.traer[key] ? { ...data.traer[key] } : null;
+  const t = Math.max(Date.now(), (prev?.t || 0) + 1);
+  data.traer[key] = { name: name || prev?.name || key, on, t };
+  lastUndo = { list: 'traer', key, prev };
   saveLocal(); setDirty(true); render(); scheduleSync();
 }
 
@@ -43,6 +54,13 @@ function addByText(text) {
   const name = cap(text.trim().replace(/\s+/g, ' '));
   if (!name) return;
   const key = keyOf(name);
+  if (tab === 'traer') {
+    const ex = data.traer[key];
+    if (ex && ex.on) { toast(`${ex.name} ya está en Traer`, false); return; }
+    setTraer(key, true, ex ? ex.name : name);
+    toast(`${data.traer[key].name} → Traer`);
+    return;
+  }
   const existing = data.items[key];
   if (existing && existing.s === tab) { toast(`${existing.name} ya está en ${LABEL[tab]}`, false); return; }
   setStatus(key, tab, existing ? existing.name : name);
@@ -51,9 +69,10 @@ function addByText(text) {
 
 function undo() {
   if (!lastUndo) return;
-  const { key, prev } = lastUndo;
-  const t = Date.now();
-  data.items[key] = prev ? { ...prev, t } : { name: data.items[key].name, s: 'off', t };
+  const { list, key, prev } = lastUndo;
+  const t = Math.max(Date.now(), data[list][key].t + 1);
+  if (list === 'traer') data.traer[key] = prev ? { ...prev, t } : { name: data.traer[key].name, on: false, t };
+  else data.items[key] = prev ? { ...prev, t } : { name: data.items[key].name, s: 'off', t };
   lastUndo = null;
   saveLocal(); setDirty(true); render(); scheduleSync(); hideToast();
 }
@@ -65,6 +84,8 @@ function render() {
   const all = Object.entries(data.items);
   $('nHave').textContent = `(${all.filter(([, i]) => i.s === 'have').length})`;
   $('nBuy').textContent = `(${all.filter(([, i]) => i.s === 'buy').length})`;
+  $('nTraer').textContent = `(${Object.values(data.traer).filter((i) => i.on).length})`;
+  if (tab === 'traer') return renderTraer();
   $('q').placeholder = tab === 'have' ? 'Añadir a Tengo…' : 'Añadir a Comprar…';
   $('hint').textContent = tab === 'have'
     ? 'Toca un producto cuando se acabe y pasará a Comprar.'
@@ -89,10 +110,53 @@ function render() {
   renderChips();
 }
 
+function renderTraer() {
+  $('q').placeholder = 'Añadir a Traer…';
+  $('hint').textContent = 'Cosas que tienes que traer al campo. Quítalas con ✕ cuando las tengas.';
+  const rows = Object.entries(data.traer).filter(([, i]) => i.on).sort((a, b) => a[1].name.localeCompare(b[1].name, 'es'));
+  const ul = $('list');
+  ul.innerHTML = '';
+  if (!rows.length) ul.innerHTML = '<div class="empty">Nada que traer.</div>';
+  for (const [key, it] of rows) {
+    const li = document.createElement('li');
+    const n = document.createElement('div');
+    n.className = 'name'; n.textContent = it.name;
+    const x = document.createElement('button');
+    x.className = 'x'; x.textContent = '✕'; x.setAttribute('aria-label', 'Quitar de la lista');
+    x.onclick = () => { setTraer(key, false); toast(`${it.name} quitado`); };
+    li.append(n, x); ul.append(li);
+  }
+  renderChips();
+}
+
+// Sugerencias de Traer: solo cosas que alguna vez estuvieron en Traer (no mezcla con Tengo/Comprar).
+function renderTraerChips(q, box) {
+  const cands = Object.entries(data.traer).filter(([, i]) => !i.on);
+  const list = q
+    ? cands.filter(([k]) => k.includes(q)).sort((a, b) => (b[0].startsWith(q) - a[0].startsWith(q)) || b[1].t - a[1].t).slice(0, 12)
+    : cands.sort((a, b) => b[1].t - a[1].t).slice(0, 15);
+  if (!list.length && !q) return;
+  const l = document.createElement('div'); l.className = 'label';
+  l.textContent = q ? 'Toca para añadir' : 'Traídas otras veces'; box.append(l);
+  for (const [key, it] of list) {
+    const c = document.createElement('button');
+    c.className = 'chip'; c.textContent = it.name;
+    c.onclick = () => { setTraer(key, true); toast(`${it.name} → Traer`); $('q').value = ''; renderChips(); };
+    box.append(c);
+  }
+  if (q && !data.traer[q]?.on && !list.some(([k]) => k === q)) {
+    const c = document.createElement('button');
+    c.className = 'chip new'; c.textContent = `+ ${cap($('q').value.trim())}`;
+    c.onclick = () => { addByText($('q').value); $('q').value = ''; renderChips(); };
+    box.append(c);
+  }
+}
+
 function renderChips() {
   const q = keyOf($('q').value);
   const box = $('chips');
   box.innerHTML = '';
+  if (tab === 'traer') return renderTraerChips(q, box);
   const cands = Object.entries(data.items).filter(([, i]) => i.s !== tab);
   let list, label;
   if (q) {
@@ -145,12 +209,12 @@ function headers() {
 
 async function fetchRemote() {
   const r = await fetch(`${apiUrl()}?ref=${encodeURIComponent(cfg.branch || 'main')}&_=${Date.now()}`, { headers: headers(), cache: 'no-store' });
-  if (r.status === 404) return { remote: { items: {} }, sha: null };
+  if (r.status === 404) return { remote: { items: {}, traer: {} }, sha: null };
   if (!r.ok) throw new Error(await errText(r));
   const j = await r.json();
   let remote;
-  try { remote = JSON.parse(b64dec(j.content)); } catch { remote = { items: {} }; }
-  if (!remote.items) remote.items = {};
+  try { remote = JSON.parse(b64dec(j.content)) || {}; } catch { remote = {}; }
+  norm(remote); // data.json antiguo sin "traer" → lista vacía
   return { remote, sha: j.sha };
 }
 
@@ -171,13 +235,15 @@ async function errText(r) {
   return `GitHub ${r.status}${m ? ': ' + m : ''}`;
 }
 
-function merge(a, b) {
-  const out = { items: { ...a.items } };
-  for (const [k, it] of Object.entries(b.items)) if (!out.items[k] || it.t > out.items[k].t) out.items[k] = it;
+function mergeMap(a, b) {
+  const out = { ...a };
+  for (const [k, it] of Object.entries(b)) if (!out[k] || it.t > out[k].t) out[k] = it;
   return out;
 }
-const sameAs = (a, b) => Object.keys(a.items).length === Object.keys(b.items).length &&
-  Object.entries(a.items).every(([k, it]) => b.items[k] && b.items[k].t === it.t && b.items[k].s === it.s);
+function merge(a, b) { return { ...a, ...b, items: mergeMap(a.items, b.items), traer: mergeMap(a.traer, b.traer) }; }
+const sameMap = (a, b) => Object.keys(a).length === Object.keys(b).length &&
+  Object.entries(a).every(([k, it]) => b[k] && b[k].t === it.t);
+const sameAs = (a, b) => sameMap(a.items, b.items) && sameMap(a.traer, b.traer);
 
 function scheduleSync(ms = 1200) { clearTimeout(syncTimer); syncTimer = setTimeout(sync, ms); }
 
