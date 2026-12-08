@@ -56,9 +56,9 @@ function addByText(text) {
   const key = keyOf(name);
   if (tab === 'traer') {
     const ex = data.traer[key];
-    if (ex && ex.on) { toast(`${ex.name} ya está en Traer`, false); return; }
+    if (ex && ex.on) { toast(`${ex.name} ya está apuntado para traer`, false); return; }
     setTraer(key, true, ex ? ex.name : name);
-    toast(`${data.traer[key].name} → Traer`);
+    toast(`Apuntado para traer: ${data.traer[key].name}`);
     return;
   }
   const existing = data.items[key];
@@ -111,19 +111,19 @@ function render() {
 }
 
 function renderTraer() {
-  $('q').placeholder = 'Añadir a Traer…';
-  $('hint').textContent = 'Cosas que tienes que traer al campo. Quítalas con ✕ cuando las tengas.';
+  $('q').placeholder = 'Algo de casa que subir…';
+  $('hint').textContent = 'Cosas que ya tienes en casa y hay que subir al campo: cables, juguetes, adornos de Navidad, la pala de pádel… Táchalas con ✕ cuando ya estén aquí.';
   const rows = Object.entries(data.traer).filter(([, i]) => i.on).sort((a, b) => a[1].name.localeCompare(b[1].name, 'es'));
   const ul = $('list');
   ul.innerHTML = '';
-  if (!rows.length) ul.innerHTML = '<div class="empty">Nada que traer.</div>';
+  if (!rows.length) ul.innerHTML = '<div class="empty">No tienes nada pendiente de traer de casa.</div>';
   for (const [key, it] of rows) {
     const li = document.createElement('li');
     const n = document.createElement('div');
     n.className = 'name'; n.textContent = it.name;
     const x = document.createElement('button');
-    x.className = 'x'; x.textContent = '✕'; x.setAttribute('aria-label', 'Quitar de la lista');
-    x.onclick = () => { setTraer(key, false); toast(`${it.name} quitado`); };
+    x.className = 'x'; x.textContent = '✕'; x.setAttribute('aria-label', 'Ya está traído');
+    x.onclick = () => { setTraer(key, false); toast(`${it.name} ya está en el campo`); };
     li.append(n, x); ul.append(li);
   }
   renderChips();
@@ -137,11 +137,11 @@ function renderTraerChips(q, box) {
     : cands.sort((a, b) => b[1].t - a[1].t).slice(0, 15);
   if (!list.length && !q) return;
   const l = document.createElement('div'); l.className = 'label';
-  l.textContent = q ? 'Toca para añadir' : 'Traídas otras veces'; box.append(l);
+  l.textContent = q ? 'Toca para apuntarlo' : 'Cosas que has traído otras veces'; box.append(l);
   for (const [key, it] of list) {
     const c = document.createElement('button');
     c.className = 'chip'; c.textContent = it.name;
-    c.onclick = () => { setTraer(key, true); toast(`${it.name} → Traer`); $('q').value = ''; renderChips(); };
+    c.onclick = () => { setTraer(key, true); toast(`Apuntado para traer: ${it.name}`); $('q').value = ''; renderChips(); };
     box.append(c);
   }
   if (q && !data.traer[q]?.on && !list.some(([k]) => k === q)) {
